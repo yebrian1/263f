@@ -1,0 +1,280 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{times}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[bookmarks=true]{hyperref}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+\pdfinfo{
+   /Author (Anonymous)
+   /Title  (Unified Inverse Contact Sensing for Soft Slender Structures Under Nonlinear Deformation)
+   /Subject (Robotics: Science and Systems 2027 Stage 1 Extended Abstract)
+}
+
+\begin{document}
+
+\title{Unified Inverse Contact Sensing for Soft Slender\\Structures Under Nonlinear Deformation}
+
+\author{Author Names Omitted for Anonymous Review. Paper-ID 2312}
+
+\maketitle
+
+\begin{abstract}
+Under loading, deformation allows a soft slender structure to act as a tactile sensor if contact forces can be recovered directly from the change in shape. However, a soft body's shape can only show net force and center of pressure (CoP), not how that force is distributed: point contacts and soft pads can produce nearly identical shapes. We explain this limit analytically and handle it with a unified model-based inverse solver that lets a single parameter $\alpha \in [0,1]$ encode the contact type as a physical prior, without requiring training data. Our solver has linear computational scaling with model size and runs at real-time rates on a single CPU core (timed offline on recorded data). Across $25$ benchtop recordings ($487$ static loading holds), it achieves $7.1\%$ median force error, $0.51\,$mm CoP accuracy, and $2.5\%$ mean ($0.0\%$ median) spurious force on rigid contacts, while recovering continuous pressure profiles in a 2D finite-element soft-pad test. Because the formulation relies only on nodal equilibrium and local surface normals, it extends directly to 3D Discrete Elastic Rods and Shells.
+\end{abstract}
+
+\IEEEpeerreviewmaketitle
+
+% ==============================================================================
+\section{Introduction}
+\label{sec:intro}
+% ==============================================================================
+Soft slender robotic structures, from Fin-Ray grippers~\citep{shan2020modeling,liu2022gelsight} and deformable skins to continuum manipulators and robotic whiskers~\citep{solomon2006robotic}, undergo deformations during physical interaction. Rather than embedding dense arrays of wiring and delicate transducers across these structures, camera-based shape tracking can turn the compliant structure itself into a wire-free tactile sensor if contact locations and forces can be recovered directly from deformation (Fig.~\ref{fig:teaser}). However, this inverse contact problem is fundamentally ill-posed. Bending couples neighboring regions across the entire structure, acting as a fourth-order spatial low-pass filter that integrates surface loads into smooth deflections; as a result, deformed shape reliably shows net force and center of pressure, while knowing the type and nature of the contact determines how that force is distributed. Directly fitting or differentiating noisy camera marker coordinates amplifies measurement noise into large spurious forces. Conversely, applying geometric smoothing (such as spline or low-pass filtering) before force estimation attenuates the subtle local curvature changes produced by contact, reducing the signal-to-noise ratio where local contact cues are strongest.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\columnwidth]{figs/fig1_teaser_blueprint.pdf}
+  \caption{\textbf{Benchtop testbed and DER contact setup.}
+  (a)~Clamped silicone arch ($M=33$ markers) under dual probes with 1D load cells.
+  (b)~Matching DER mesh ($169$ free nodes, $\sim\!1$\,mm) anchored to markers ($\sim\!5$\,mm) under loads $F_1^*, F_2^*$; inset shows local rotating push-only Coulomb cone ($\mathbf{n}_i, \mathbf{t}_i, |p_t|\le \mu p_n$).}
+  \label{fig:teaser}
+\end{figure}
+
+Instead, we solve jointly for shape deformation and unknown contact forces inside a single physics-constrained optimization. We handle this ambiguity by constraining the feasible solution space with physical laws and prior knowledge on the type of contact, without collecting offline training data. First, we enforce nonlinear elastic equilibrium through a Discrete Elastic Rod (DER) model~\citep{bergou2008discrete}. Because vision-based tracking almost always measures discrete marker nodes rather than continuous curves, DER provides a natural discrete representation that anchors marker observations directly to mesh vertices without continuous-curve projection. Second, we restrict candidate forces to local rotating push-only Coulomb friction cones (preventing unphysical pulling) and introduce a single bounded parameter $\alpha \in [0, 1]$ that blends sparse and smooth force priors to match either isolated rigid contacts or continuous soft patches within one solver.
+
+Solving shape and force jointly also keeps the optimization numerically well-conditioned: camera markers guide the configuration across large rotations and buckling, while the banded linear system enables efficient linear computational scaling with mesh size. Although many compliant robotic skins and grippers are thin 3D shells rather than planar strips, Discrete Elastic Rods and 3D Discrete Elastic Shells share the same discrete-geometry mechanics, nodal equilibrium structure, and local surface-normal contact constraints. We therefore use a clamped planar silicone strip under calibrated single-probe, dual-probe, and flat-plate loading (Fig.~\ref{fig:teaser}) as a controlled testbed with direct load-cell ground truth to validate our numerical methodology, compare regularization priors, and characterize practical operating limits before expanding the same framework to 3D shells.
+
+Specifically, our contributions are: (1)~a unified, real-time inverse contact solver for soft slender structures with linear computational scaling in node count, combining joint shape-and-force estimation, rotating friction cones, contact detection gating, and a single bounded prior $\alpha \in [0,1]$; (2)~a 25-recording ($487$ static loading holds) physical benchmark and 2D finite-element soft-pad study showing that competing priors match shapes almost identically while recovering distinct force distributions; and (3)~a characterization of practical operating limits paired with testable hypotheses (exact Stage~2 pass criteria in Table~\ref{tab:charter}):
+\begin{itemize}
+  \item \textbf{H1a (Mechanics \& Calibration):} Nonlinear equilibrium, push-only friction cones, and $\alpha \in [0,1]$ each eliminate a distinct inverse failure mode across rigid and compliant contacts; independent stiffness and friction calibration removes side-loading bias and transfers to a second strip.
+  \item \textbf{H1b (Penalty Refinements):} Penalizing full force vectors and scaling regularization by bending curvature improve deep multi-contact count accuracy and shallow-touch sensitivity.
+  \item \textbf{H2 (Real-Time Speed \& Fidelity):} Given the contact prior $\alpha$, our linear-time solver maintains real-time camera rates ($\ge 20$\,Hz) across large deformations while keeping force equilibrium, friction-cone satisfaction, and contact splitting within tight bounds.
+  \item \textbf{H3 (Control, Distribution, \& Transfer):} Live estimates allow for closed-loop force control, liftoff detection, and spatially resolved force distribution, and transfer to other rod geometries by changing only the end clamps.
+\end{itemize}
+
+We review related work (Sec.~\ref{sec:related}), present our DER model and $O(N)$ solver (Sec.~\ref{sec:method}), evaluate rigid and compliant contacts (Sec.~\ref{sec:results}), and outline Stage~2 validation (Sec.~\ref{sec:charter}).
+
+% ==============================================================================
+\section{Related Work}
+\label{sec:related}
+% ==============================================================================
+Prior vision-based inverse contact methods span tactile skins, slender-body estimators, and sparse force recovery, each addressing a subset of nonlinear mechanics, physical contact constraints, and real-time estimation without a known contact count. Vision-based tactile skins such as GelSlim~\citep{ma2019dense}, Soft-Bubble~\citep{kuppuswamy2020fast,peng2024softbubble}, and inverse finite element method (FEM) sensors~\citep{zhao2025ifem2} offer fast inference under small deformations with fixed surface normals; co-rotational FEM~\citep{zhang2018vision} handles larger rotations when contact locations are known, while neural surrogates~\citep{do2026tensortouch} rely on offline training data.
+
+For slender compliant bodies, prior work spans analytical whisker and tip models~\citep{solomon2006robotic,rucker2011deflection,bajo2012kinematics}, ordinary differential equation (ODE) shooting and Gaussian processes~\citep{aloi2019estimating,lilge2022continuum}, and nonlinear factor graphs~\citep{ferguson2024unified,ferguson2026actuation,ticozzi2026magnus,prakash2026multicontact}. Shooting excels when the contact count $m$ is known and bending stays stable (pre-buckling), whereas smooth $\ell_2^2$ factor graphs handle unknown counts but typically omit push-only Coulomb cones~\citep{stewart1996implicit} and sparsity. Separately, sparse beam recovery~\citep{qiao2017sparse} and super-resolution deconvolution~\citep{candes2014superresolution} establish $\ell_1$ localization under linear operators. In short, tactile inverse FEM assumes small deformations, ODE shooting requires a known contact count and can stall during deep snap-through deformation, and smooth factor graphs omit push-only friction cones and sparsity; our method combines these in one real-time solver.
+
+% ==============================================================================
+\section{Setup, Mechanics, and Inverse Contact Method}
+\label{sec:method}
+% ==============================================================================
+\subsection{Benchtop Setup and Discrete Elastic Rod Mechanics}
+Our benchtop testbed (Fig.~\ref{fig:teaser}a) consists of an upright clamped planar silicone arch (width $w_{\mathrm{s}}=25$\,mm, thickness $t_{\mathrm{s}}=3$\,mm, span $L_{\mathrm{span}}\!\approx\!99$\,mm, effective plane-strain modulus $E=0.943$\,MPa, bending rigidity $EI=53.05\,\mathrm{N\!\cdot\!mm^2}$, and a conservative friction bound $\mu=1.2$, with direct friction calibration planned in Sec.~\ref{sec:charter}). A single $30$\,fps camera tracks $M=33$ interior markers printed along the strip at $\sim\!5$\,mm spacing (processed offline on our recorded dataset; rest noise median $15\,\mu$m, range $10\text{--}34\,\mu$m), while calibrated 1D load cells record ground-truth vertical force across single-probe, dual-probe, and $30$\,mm rigid flat-plate presses.
+
+We model the strip as an $N$-node planar DER~\citep{bergou2008discrete} (Fig.~\ref{fig:teaser}b) with nodal coordinates $x\!\in\!\mathbb{R}^{N\times 2}$ ($169$ unclamped interior nodes $x_{\mathrm{f}}$ at $\sim\!1$\,mm spacing) and discrete elastic potential combining axial stretching, discrete bending, and gravity:
+\begin{equation}
+\mathcal{E}(x) = \frac{1}{2}\sum_{e} EA\,\ell_e^*\!\left(\frac{\|e_e\|}{\ell_e^*} - 1\right)^{\!2} + \frac{1}{2}\sum_{i} \frac{EI}{\ell_i^*}\,\kappa_i^2 + \mathcal{E}_{\mathrm{grav}}(x),
+\label{eq:energy}
+\end{equation}
+where $e_e = x_{e+1}-x_e$ is edge $e$ with rest length $\ell_e^*$, $\kappa_i$ is the discrete integrated bending curvature at node $i$, and $\ell_i^*$ is the local segment length. At static equilibrium, internal restoring forces balance external contact loads at every free node, $g_i(x) \triangleq \nabla_{x_i}\mathcal{E}(x) = f_i$ (with $f_i=0$ for non-contact nodes). Because camera tracking measures only a noisy subset of $M$ markers, $y = H x_{\mathrm{f}} + \varepsilon$ (weighted by rest-calibrated inverse noise $W$), we solve for the full deformed mesh $x$ and unknown nodal forces $f$ jointly.
+
+\subsection{Why Priors Are Necessary}
+To see why geometric shape alone cannot uniquely identify contact distributions, consider replacing a point load $F$ on a beam by a distributed patch of half-width $h$. Because deflection integrates load four times, this change shifts the bending moment only locally and deflects $M$ markers along the remaining unloaded span $L_{\mathrm{rem}}$ by roughly $\delta w \sim (F L_{\mathrm{rem}}/6EI)h^2$. Equating $\delta w$ to the averaged measurement noise $\sigma_{\mathrm{noise}}/\sqrt{M}$ yields the noise-limited spatial resolution:
+\begin{equation}
+h_{\mathrm{noise}} \approx \left(\frac{6\,EI\,\sigma_{\mathrm{noise}}}{F L_{\mathrm{rem}}}\right)^{\!1/2} M^{-1/4}.
+\label{eq:hres}
+\end{equation}
+Doubling the marker count shrinks $h_{\mathrm{noise}}$ by only $16\%$, and systematic model mismatch $\sigma_{\mathrm{model}}$ cannot average down, imposing a harder floor $h_{\mathrm{model}}\!\approx\!(6EI\sigma_{\mathrm{model}}/FL_{\mathrm{rem}})^{1/2}$. Near the undeformed rest state, random measurement noise governs resolution ($h_{\mathrm{noise}}\!\approx\!0.37$\,mm at $\sigma_{\mathrm{noise}}=15\,\mu$m, $F=150$\,mN, $L_{\mathrm{rem}}\!\approx\!40$\,mm); as deformation increases, systematic model error grows and overtakes the random noise at rest ($\sigma_{\mathrm{model}}=117\text{--}193\,\mu$m in hardware), raising the practical floor to $h_{\mathrm{model}}\!\approx\!2.5\text{--}3.2$\,mm. Below this floor, infinitely many force distributions match the observed markers almost identically, so physical contact priors are mandatory rather than denser markers.
+
+At larger separations beyond $h_{\mathrm{model}}$, however, shape carries spatial information unavailable to a sensor reading only net force and torque $(F_x, F_y, \mathcal{M}_z)$.
+
+\subsection{Unified Single-Parameter Contact Formulation (\texorpdfstring{$\alpha \in [0, 1]$}{alpha in [0, 1]})}
+Because external objects can only push inward against the strip and friction bounds shear relative to normal pressure, we restrict the contact force at every interior node $i \in \mathcal{I}$ to a local Coulomb friction cone that rotates with the deformed inward normal and tangent $(n_i(x), t_i(x))$ (Fig.~\ref{fig:teaser}b, inset; with $f_i=0$ at the clamped ends outside $\mathcal{I}$):
+\begin{equation}
+\mathcal{C}_\mu^+(x_i) = \{ f_i : n_i\!\cdot\! f_i \ge 0,\; |t_i\!\cdot\! f_i| \le \mu(n_i\!\cdot\! f_i) \}.
+\label{eq:cone_uni}
+\end{equation}
+Here $p_{n,i}\!\triangleq\!n_i(x)\!\cdot\!f_i \ge 0$ forbids pulling forces, while $|p_{t,i}| \triangleq |t_i(x)\!\cdot\!f_i| \le \mu p_{n,i}$ enforces Coulomb friction. Building on this constraint, our framework proceeds in three conceptual steps (Alg.~\ref{alg:sqp}): a \textbf{Gate} test to reject contact-free noise, a \textbf{Select} solve that jointly estimates shape and contact forces, and an optional \textbf{Refit} pass that removes shrinkage bias when recovering sparse rigid contacts.
+
+In the \textbf{Select} step, given the normalized rest deflection $D$ (Alg.~\ref{alg:sqp}), we minimize weighted marker error plus sparse and smooth contact-prior penalties subject to nonlinear elastic equilibrium and rotating friction cones:
+\begin{equation}
+\begin{aligned}
+\min_{x,\, f} &\;\; \tfrac{1}{2}\|W(H x_{\mathrm{f}} - y)\|_2^2 \\
+&\;\; + \lambda(D)\!\left[\alpha \sum_{i \in \mathcal{I}} p_{n,i} + \frac{1-\alpha}{2}\sum_{i \in \mathcal{I}} \frac{\|f_i\|_2^2}{F_{\mathrm{ref}}\,\hat{\ell}_i^*}\right] \\
+\text{s.t.} &\;\; g(x) = f,\;\; f_i \in \mathcal{C}_\mu^+(x_i)\;(\forall i \in \mathcal{I}),\;\; f_i = 0\;(\forall i \notin \mathcal{I}),
+\end{aligned}
+\label{eq:fullspace}
+\end{equation}
+where $F_{\mathrm{ref}} \triangleq EI / (L_{\mathrm{span}}/2)^2$ and normalized length $\hat{\ell}_i^* \triangleq \ell_i^*/\bar{\ell}^*$ ($\bar{\ell}^*\!\approx\!1$\,mm) normalize both penalty units without adding a second weight. While Eq.~\eqref{eq:fullspace} shares the $\ell_1/\ell_2^2$ structure of the elastic net~\citep{zou2005regularization}, here the blend operates inside nonlinear elastic equilibrium with rotating friction cones. The single bounded parameter $\alpha \in [0, 1]$ selects the contact prior: $\alpha=1$ targets discrete contacts, $\alpha \in (0,1)$ (hybrid) recovers localized continuous patches, and $\alpha=0$ yields pure smooth $\ell_2^2$ regularization (Sec.~\ref{sec:results}, Fig.~\ref{fig:plate}).
+
+Before solving, the \textbf{Gate} step checks whether deflection from rest $x_0$ exceeds a $1\%$ false-alarm threshold ($\tau_{\mathrm{gate}}\!\approx\!2.9$ noise standard deviations, calibrated via rest node sensitivities $\gamma_i$). Under load, $\lambda(D) = c_\lambda\,\max(\tau_{\mathrm{gate}},\, c\sqrt{D})\,\gamma_{\mathrm{med}}$ scales with whichever is larger: the rest noise floor or deflection-proportional model error $c\sqrt{D}$ (Alg.~\ref{alg:sqp}). Using the uniform median sensitivity $\gamma_{\mathrm{med}}$ prevents stiff regions near the clamps from attracting spurious forces. For $\alpha=1$, the optional \textbf{Refit} pass (analogous to the relaxed Lasso~\citep{meinshausen2007relaxed}; omitted for $\alpha<1$ to preserve smooth support) re-solves on active nodes above density $f_{\min}=0.5\,\mathrm{mN/mm}$ with $\lambda=0$ to remove $\ell_1$ shrinkage bias.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.85\textwidth]{figs/fig2_plate_split_and_failure.pdf}
+  \caption{\textbf{Same shape, different force distributions: real rigid plate split vs.\ 2D FEM soft elastic pad.}
+  (a)~Real $30$\,mm rigid flat plate: (i)~contact-free, (ii)~single center contact, and (iii)~post-buckling split to two edge contacts across a $1.4$\,mm open gap.
+  (b)~Recovered normal force density $p_n/\ell_i^*$ (linear below $6\,\mathrm{mN/mm}$, log above) on the split hold: linearized rest stiffness ($K_0$) blows up and Smooth ($\alpha=0$) leaks across the gap and edges, whereas Sparse ($\alpha=1$) recovers two narrow edge peaks.
+  (c)~Independent two-body 2D Neo-Hookean FEM ($30$\,mm deformable foam pad): (i)~undeformed and (ii)~continuous conforming contact.
+  (d)~Planar DER recovery on noisy 2D FEM marker measurements ($15\,\mu$m noise): Sparse ($\alpha=1$) collapses the pad to two spikes and Smooth ($\alpha=0$) bleeds past the footprint, while Hybrid ($\alpha=0.5$, dashed green) tracks the FEM profile (metrics in Table~\ref{tab:ambiguity}).}
+  \label{fig:plate}
+\end{figure*}
+
+\subsection{Real-Time \texorpdfstring{$O(N)$}{O(N)} Banded Coupled Solver}
+
+\begin{algorithm}[t]
+\caption{Unified $O(N)$ Inverse Contact Solver ($\alpha \in [0, 1]$)}
+\label{alg:sqp}
+\scriptsize
+\begin{algorithmic}[1]
+\Require Rest cache $(x_0,W,\gamma,\tau_{\mathrm{gate}},F_{\mathrm{ref}})$, markers $y$, prior $\alpha\!\in\![0,1]$, warm $(x,z,u)$
+\State $D \leftarrow \frac{1}{2M}\|W(y-Hx_0)\|_2^2$;\; $\tau(D)\leftarrow\max(\tau_{\mathrm{gate}},\,c\sqrt{D})$
+\If{Gate score $\le\tau(D)$} \textbf{return} $(x_0,\, f=0)$ \Comment{\textbf{Gate}}
+\EndIf
+\State $\lambda\leftarrow c_\lambda\tau(D)\gamma_{\mathrm{med}}$;\; $s_i\leftarrow\rho/\!\big(\rho+(1-\alpha)\lambda/(F_{\mathrm{ref}}\hat{\ell}_i^*)\big)$ \Comment{\textbf{Select}}
+\For{$k=1,\dots,N_{\mathrm{sqp}}$} \Comment{2 warm, 6 cold onset}
+  \State Assemble $f_0=g(x)$, $K(x)$, $(n,t)$; factor \eqref{eq:kkt} \Comment{$O(N),\,b_w=11$}
+  \For{$j=1,\dots,N_{\mathrm{admm}}$} \Comment{40 warm, 200 cold}
+    \State Solve \eqref{eq:kkt} for $(\Delta x, \nu)$;\; $\tilde{f}\leftarrow z-u+\rho^{-1}\nu$ \Comment{$\tilde{f}=f_0+K\Delta x$}
+    \State $\hat{f}\leftarrow 1.6\tilde{f}-0.6z$;\; $z_i\leftarrow s_i\,\Pi_{\mathcal{C}}\!\big(\hat{f}_i+u_i-(\alpha\lambda/\rho)n_i\big)$ on $\mathcal{I}$ ($0$ else)
+    \State $u\leftarrow u+\hat{f}-z$
+  \EndFor
+  \State Line-search $\eta_s\!\in\!\{1,\tfrac{1}{2},\tfrac{1}{4},\tfrac{1}{8}\}$ on merit;\; $x\leftarrow x+\eta_s\Delta x$
+\EndFor
+\If{$\alpha=1$} re-solve on active nodes $\mathcal{S}$ with $\lambda=0$ (3 passes) \Comment{\textbf{Refit}}
+\EndIf
+\State \Return $(x,\, f=z)$ and warm state $(x,z,u)$
+\end{algorithmic}
+\par\noindent{\raggedright\scriptsize Weights: $c=0.25$, $c_\lambda=0.05$, $f_{\min}=0.5\,\mathrm{mN/mm}$; $1.6/-0.6$ is standard ADMM over-relaxation. $\Pi_{\mathcal{C}}(\bar{f}_i)$ projects $(\bar{f}_n,\bar{f}_t)$ onto $\mathcal{C}_\mu^+$ in $O(1)$: unchanged inside, $(0,0)$ if $\bar{f}_n+\mu|\bar{f}_t|\le 0$, else $(\hat{p},\,\mathrm{sgn}(\bar{f}_t)\mu\hat{p})$ with $\hat{p}=(\bar{f}_n+\mu|\bar{f}_t|)/(1+\mu^2)$.\par}
+\end{algorithm}
+
+At each outer sequential quadratic programming (SQP) pass, we linearize elastic equilibrium around the current shape, $g(x+\Delta x)\approx f_0 + K\Delta x$, using the tangent stiffness $K(x)\!\triangleq\!\nabla_{x_{\mathrm{f}}}^2\mathcal{E}(x)$ and freeze the local surface normals and tangents $(n_i, t_i)$. We solve each linearized subproblem with the alternating direction method of multipliers (ADMM)~\citep{boyd2011distributed,stellato2020osqp}, introducing a force copy $z = f_0 + K\Delta x$ that decouples the global shape update ($\Delta x$) from independent 2D friction-cone projections ($z$).
+
+Solving shape and force jointly avoids numerical blow-up during deep unstable bending and keeps the linear system banded so runtime scales linearly with node count. Rather than eliminating $f$ (which would form $K^\top K$ and square the stiffness condition number), we solve a coupled symmetric Karush--Kuhn--Tucker (KKT) system~\citep{vanderbei1995symmetric}:
+\begin{equation}
+\setlength{\arraycolsep}{3.0pt}
+\begin{bmatrix}
+H^\top W^\top W H & K^\top \\
+K & -\rho^{-1} I
+\end{bmatrix}
+\begin{bmatrix} \Delta x \\ \nu \end{bmatrix}
+=
+\begin{bmatrix} H^\top W^\top W(y - H x_{\mathrm{f}}) \\ z - f_0 - u \end{bmatrix}.
+\label{eq:kkt}
+\end{equation}
+This coupled solve updates rod shape $\Delta x$ and dual variable $\nu$ together (with ADMM weight $\rho$ and residual $u$), balancing marker fit against linearized equilibrium. Because bending couples only neighboring edges, the interleaved system is banded ($b_w = 11$) and factors once per outer pass in linear $O(N)$ time, enabling warm-started real-time iteration~\citep{diehl2005realtime}. Anchoring the solve to observed markers also locks the strip onto the correct buckled branch and keeps Eq.~\eqref{eq:kkt} uniquely solvable.
+
+% ==============================================================================
+\section{Preliminary Experimental and Simulation Results}
+\label{sec:results}
+% ==============================================================================
+
+\subsection{Same Shape, Different Force Distributions}
+We first demonstrate our central finding on two complementary contact regimes (Fig.~\ref{fig:plate} and Table~\ref{tab:ambiguity}): all nonlinear solver modes reproduce nearly identical deformed shapes, yet recover sharply different force distributions. On the real rigid flat-plate split (Fig.~\ref{fig:plate}a--b, Table~\ref{tab:ambiguity}A), Smooth ($\alpha=0$), Hybrid ($\alpha=0.5$), and Sparse ($\alpha=1$) all match the $33$ tracked markers within $3\,\mu$m of one another ($176.5\text{--}178.8\,\mu$m RMS). Despite matching the same shape, Smooth ($\alpha=0$) leaks $30\%$ of the net force across the lifted center gap and $33\%$ outside the plate edges, whereas Sparse ($\alpha=1$) recovers the two edge contacts with $0.0$\,mN in the open gap.
+
+\begin{table}[t]\centering\scriptsize
+\caption{Shape Ambiguity: Nearly Identical Shapes, Opposite Contact Types.}
+\label{tab:ambiguity}
+\setlength{\tabcolsep}{1.7pt}
+\renewcommand{\arraystretch}{0.88}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\multicolumn{6}{@{}l}{\textbf{A. Real 30\,mm Rigid Plate Split} (split hold, $1.4$\,mm gap, Fig.~\ref{fig:plate}b)} \\
+Method & Fit RMS & Ratio & Gap Load & Bleed & Outcome \\
+\midrule
+Linear ($K_0$) & 2,223\,$\mu$m & 8.37$\times$ & 547\,mN (20\%) & 0.0\% & Fails geom. \\
+Smooth ($\alpha=0$) & \textbf{178.8\,$\mu$m} & 0.92$\times$ & 59.2\,mN (30\%) & 32.7\% & Gap + bleed \\
+Hybrid ($\alpha=0.5$) & \textbf{176.5\,$\mu$m} & 0.89$\times$ & 49.4\,mN (31\%) & 24.1\% & Gap + bleed \\
+\textbf{Sparse ($\alpha=1$)} & \textbf{176.6\,$\mu$m} & \textbf{0.90$\times$} & \textbf{0.0\,mN (0\%)} & \textbf{0.0\%} & \textbf{2 crisp edges} \\
+\midrule
+\multicolumn{6}{@{}l}{\textbf{B. 2D FEM 30\,mm Soft Pad} ($15\,\mu$m noise, 10 seeds, $31.4$\,mm truth, Fig.~\ref{fig:plate}d)} \\
+Method & Fit RMS & Ratio & Prof.\ Err. & Width & Bleed \\
+\midrule
+Linear ($K_0$) & 417.0\,$\mu$m & 6.22$\times$ & 4.78\,mm & 4.1\,mm & 0.0\% \\
+Smooth ($\alpha=0$) & \textbf{44.9\,$\mu$m} & 1.03$\times$ & 5.23\,mm & 83.8\,mm & 18.3\% \\
+\textbf{Hybrid ($\alpha=0.5$)} & \textbf{41.0\,$\mu$m} & \textbf{0.97$\times$} & \textbf{1.45\,mm} & \textbf{35.9\,mm} & \textbf{0.3\%} \\
+Sparse ($\alpha=1$) & \textbf{52.5\,$\mu$m} & 0.93$\times$ & 4.58\,mm & 2.0\,mm & 0.0\% \\
+\midrule
+\textbf{C. Prior Sweep ($\alpha$)} & $\mathbf{0}$ & $\mathbf{0.25}$ & $\mathbf{0.50}$ & $\mathbf{0.75}$ & $\mathbf{1}$ \\
+\midrule
+Rigid gap leak & 30.3\% & 32.6\% & 31.3\% & 20.5\% & \textbf{0.0\%} \\
+Soft prof.\ err.\ (mm) & 5.23 & \textbf{0.82} & \textbf{1.45} & 2.65 & 4.58 \\
+\bottomrule
+\end{tabular}\\[2pt]
+\parbox{\columnwidth}{\raggedright\scriptsize Fit RMS: marker error; Ratio: $F_{\mathrm{est}}/F_{\mathrm{true}}$; Prof.\ Err.: mean distance to reshape load into truth; Bleed: load outside plate/pad. Part~C bold: pass ($<5\%$ gap, $<2$\,mm err.).}
+\end{table}
+
+To test a compliant distributed load using an independent model distinct from our solver, we generate forward ground truth with a two-body 2D continuum Neo-Hookean FEM ($6{,}360$-DOF plane-strain strip and $30\times 12$\,mm soft foam pad with friction contact). On noisy 2D FEM marker measurements ($10$ seeds at $15\,\mu$m, Fig.~\ref{fig:plate}c--d, Table~\ref{tab:ambiguity}B), all nonlinear solver modes fit the shape almost identically ($41\text{--}53\,\mu$m RMS; $28\text{--}37\,\mu$m rest-aligned) and recover net force within $0.93\text{--}1.03\times$, while Linear ($K_0$, linearized rest stiffness) inflates by $6.22\times$. However, the recovered force distribution shows a clear difference: Sparse ($\alpha=1$) collapses the $31.4$\,mm pad into two spikes ($2.0$\,mm width, $4.58$\,mm profile error), Smooth ($\alpha=0$) bleeds past the footprint ($18.3\%$), and Hybrid ($\alpha=0.5$) tracks the FEM profile ($35.9$\,mm width, $1.45$\,mm profile error, $0.3\%$ bleed, $0.97\times$ net force).
+
+Together, these results confirm that deformed shape reliably shows net force and center of pressure, while the contact prior determines the force distribution. Thus $\alpha$ is a necessary physical prior rather than a post-hoc tuning heuristic. Across all five $\alpha \in \{0, 0.25, 0.5, 0.75, 1\}$, marker fits differ by at most $3.7\,\mu$m on hardware and $12\,\mu$m in 2D FEM, below even the $15\,\mu$m noise floor, so shape residuals cannot select $\alpha$. Guessing $\alpha$ wrong still preserves net force ($0.89\text{--}1.03\times$ across both regimes), and Table~\ref{tab:ambiguity}C shows clean separation: rigid splits require $\alpha=1$ ($0.0\%$ gap leak), while soft pads tolerate a broad intermediate band ($\alpha \in [0.25, 0.5]$ gives $<1.5$\,mm profile error and $\le 2.1\%$ bleed). Because the task or tracking camera typically distinguishes rigid from compliant objects, a coarse binary choice of $\alpha$ suffices.
+
+\subsection{Full 25-Recording Rigid-Contact Benchmark}
+To systematically test H1 and H2, we run a full ablation across $25$ recordings totaling \textbf{487 static holds} ($14$ single-probe, $7$ dual-probe, $4$ rigid $30$\,mm flat-plate runs) plus $250$ unloaded frames ($10$ per run). Rest geometry and noise are calibrated per run with fixed friction bound $\mu$ and solver hyperparameters $(c, c_\lambda, f_{\min})$ (held-out validation in Sec.~\ref{sec:charter}). Since 1D load cells measure vertical force only, contact positions and open plate gaps are scored against tracked geometry; spurious force is force placed $>10$\,mm outside tracked contacts, and count accuracy treats misses as wrong.
+
+Table~\ref{tab:unified} compares four solver variants across all $487$ holds under identical DER mechanics, gating, and $F_{\mathrm{ref}}$ scaling (testing \textbf{H1} and \textbf{H2}). Each component eliminates a specific failure mode. Dropping nonlinear geometry (\emph{Linear + cones}) causes the linear model to overpredict force by more than $3\times$ under large deflections and fail every plate split. Removing friction cones (\emph{Smooth, no cones}) introduces $27.2\%$ mean pulling force, smears nearly half the force off-contact, and raises unloaded false alarms to $9.2\%$. Restoring friction cones with a smooth prior (\emph{Smooth + cones}) eliminates pulling ($0.0\%$), yet still smears over a third of the force off-contact and fails all splits by leaking $30\%$ of the net force across the open center gap. Combining nonlinear mechanics, friction cones, and sparsity (\emph{Sparse + cones}) cuts median force error to \textbf{7.1\%}, drops spurious force to \textbf{2.5\%} mean ($0.0\%$ median) with $0.4\%$ unloaded false alarms, localizes contacts to \textbf{0.51\,mm} CoP ($0.78$\,mm median cluster error), and resolves all \textbf{32/32} post-buckling splits across single-probe, dual-probe, and flat-plate regimes.
+
+\begin{table}[t]\centering\scriptsize
+\caption{Full 25-Recording Rigid-Contact Benchmark (487 Holds).}
+\label{tab:unified}
+\setlength{\tabcolsep}{1.9pt}
+\renewcommand{\arraystretch}{0.88}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Method / Group & Force & Force & Spur. & CoP & Count & Split & Rate \\
+(Shared DER + Gate) & Ratio & Err. & Force & (mm) & Acc. & Pass & (Hz) \\
+\midrule
+Linear + cones ($K_0$, $\alpha=1$) & 3.38$\times$ & 238.2\% & 22.3\% & 2.74 & 27.9\% & 0/32 & 31 \\
+Smooth, no cones ($\alpha=0$) & 0.89$\times$ & 16.4\% & 49.2\% & 2.12 & 5.8\% & 0/32 & 211 \\
+Smooth + cones ($\alpha=0$) & 1.16$\times$ & 16.0\% & 37.8\% & 3.03 & 18.9\% & 0/32 & 94 \\
+\textbf{Sparse + cones ($\alpha=1$, All 25)} & \textbf{1.04$\times$} & \textbf{7.1\%} & \textbf{2.5\%} & \textbf{0.51} & \textbf{75.1\%} & \textbf{32/32} & \textbf{34} \\
+\midrule
+\quad Single-probe (14 runs) & 1.15$\times$ & 14.6\% & 1.8\% & 0.32 & 86.2\% & -- & 35 \\
+\quad Dual-probe (7 runs) & 1.00$\times$ & 2.9\% & 5.3\% & 1.37 & 51.5\%$^*$ & -- & 34 \\
+\quad Rigid Plate (4 runs) & 0.92$\times$ & 8.2\% & 0.0\% & 0.35 & 77.5\% & 32/32 & 34 \\
+\bottomrule
+\end{tabular}\\[2pt]
+\parbox{\columnwidth}{\raggedright\scriptsize
+All rows share the same DER model, \textbf{Gate} ($250$ unloaded frames), $F_{\mathrm{ref}}$ scaling, and $O(N)$ solver ($465/487$ holds detected for Sparse). Force Ratio ($F_{\mathrm{est}}/F_{\mathrm{true}}$), Force Err.\ ($|\Delta F|/F$), and CoP are medians over detected holds; Spur.\ Force and Count Acc.\ are means ($^*$dual-probe count accuracy is $82.9\%$ up to $10$\,mm depth, or $87.9\%$ of detected holds, dropping to $19.4\%$ past $10$\,mm). Split Pass requires $<5\%$ gap leak, $<5\%$ out-of-plate bleed, and accurate net force (Force Ratio $\in\![0.65,1.35]$) on all $32$ post-split holds.}
+\end{table}
+
+\subsection{Real-Time Speed and Operating Limits}
+Across all $25$ recorded streams, our $O(N)$ solver runs at \textbf{34\,Hz} on one Python CPU core (warm-started solver time; median equilibrium residual $r_{\mathrm{eq}} = \|g(x)\!-\!f\|_2/F_{\mathrm{vert}} = 0.82\%$; cold onset $\sim\!4$\,Hz) with zero buckling stalls, whereas an ODE shooting baseline given the true contact count stalls on up to $25\%$ of deep holds. A lighter warm budget without Refit hits $124$\,Hz but leaves $55\%$ friction-cone violations on the unprojected restoring force $g(x)$, which Refit sharply reduces at $33\text{--}37$\,Hz (recording medians); full convergence, violation, and live loop-timing sweeps are planned in Table~\ref{tab:charter} (H2).
+
+Our benchmark also exposes four concrete failure modes (Table~\ref{tab:charter}): (1)~dual-probe count accuracy stays high (\textbf{82.9\%}, or $87.9\%$ of detected holds) up to $10$\,mm depth but drops to $19.4\%$ deeper, because penalizing only normal force lets tangential friction grow to the cone edge and form a small extra crest contact, motivating a full-vector penalty (H1b); (2)~single-probe forces match well at the center ($0.98\text{--}1.03\times$) but run high on the left and right sides ($1.15\text{--}1.41\times$ detected, vs.\ $1.45\text{--}1.61\times$ for that shooting baseline), pointing to calibration or model mismatch (friction slip, clamp compliance, thickness) and motivating independent $\mu$ and $EI$ calibration (H1a); (3)~while the combined \textbf{Gate} and sparse solver yields $0.4\%$ pre-contact alarms (\textbf{Gate} catches every loaded hold), \textbf{Select} misses $22/487$ shallow ($1\text{--}3$\,mm) side touches where sway inflates $\lambda(D)$, motivating curvature-based scaling (H1b); and (4)~elastomer creep raises post-unloading plate alarms, motivating slow rest-baseline tracking (H3).
+
+% ==============================================================================
+\section{Planned Validation and Limitations}
+\label{sec:charter}
+% ==============================================================================
+Table~\ref{tab:charter} lists the Stage~2 experiments and pass criteria to finish testing H1--H3.
+
+\begin{table}[t]\centering\scriptsize
+\caption{Planned Stage~2 Experiments and Pass Criteria.}
+\label{tab:charter}
+\setlength{\tabcolsep}{2.4pt}
+\renewcommand{\arraystretch}{0.92}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{4.55cm}>{\raggedright\arraybackslash}p{2.75cm}@{}}
+\toprule
+Hyp. & Planned Experiments & Pass Criteria \\
+\midrule
+\textbf{H1a} & Directly measure stiffness ($EI$) and friction ($\mu$); freeze solver weights and test on held-out runs plus a second strip. & Side \& held-out force err.\ $<10\%$ \\
+\addlinespace[2pt]
+\textbf{H1b} & Test a full-vector penalty ($\sum\|f_i\|_2$) for deep dual contacts and curvature-based scaling for shallow touches. & Deep dual count $>70\%$; $<2\%$ shallow misses \\
+\addlinespace[2pt]
+\textbf{H2} & Sweep cold- and warm-start iteration budgets (with/without Refit) to map convergence, equilibrium/cone violations, and full camera-to-solver loop timing across buckling and splits. & $\ge 20$\,Hz, $r_{\mathrm{eq}}<2\%$, $<10\%$ cone viol., $32/32$ splits \\
+\addlinespace[2pt]
+\textbf{H3} & Instrument a 3-segment plate (3 load cells) in rigid (force-measured split) and foam-padded (soft-pad) modes for live control and creep tracking; swap clamps to test a cantilever. & Control \& segment force err.\ $<15\%$, liftoff stop, creep $\le 10\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The 3-segment plate provides direct left/center/right force truth (three discrete zones) to verify rigid splits (zero center load) and foam-padded load sharing on hardware. Remaining limits are 1D load cells (no shear truth), in-sample tuning, unloading creep, and online $\alpha$ selection for unknown or mixed rigid--soft contacts (though our node-wise prior supports per-region $\alpha_i$). Relying only on nodal equilibrium, local normals, and sparse or iterative linear solves, the framework extends directly to 3D spatial rods~\citep{bergou2008discrete} and 3D Discrete Elastic Shells.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
