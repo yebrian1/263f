@@ -41,8 +41,21 @@ We present a unified, $O(N)$ banded coupled SQP/ADMM inverse contact solver buil
     ├── qp_core/                       # Unified O(N) banded KKT/ADMM inverse contact solver
     ├── fem_soft_pad/                  # Independent 6,360-DOF Q9 2D Neo-Hookean FEM & data
     ├── scripts/                       # Linear baseline and 25-recording benchmark scripts
+    ├── viewers/                       # Self-contained interactive 2D HTML viewers (open index.html)
     └── paper_src/                     # LaTeX source (main.tex, references.bib, vector figs)
 ```
+
+---
+
+## Interactive 2D HTML Viewers
+
+Open `final_project_code/viewers/index.html` locally in any web browser (zero server or installation required) to interactively scrub through frames and compare recovered 2D contact forces:
+
+- **[index.html](final_project_code/viewers/index.html)** — Viewer hub
+- **[rigid_plate_split_viewer.html](final_project_code/viewers/rigid_plate_split_viewer.html)** — Real 30 mm rigid flat-plate video: free air $\to$ center touch $\to$ live 2-edge post-buckling split
+- **[hardware_comparison_viewer.html](final_project_code/viewers/hardware_comparison_viewer.html)** — Real hardware comparison across single-probe, dual-probe buckling, and rigid plate trials
+- **[soft_pad_viewer.html](final_project_code/viewers/soft_pad_viewer.html)** — Simulated distributed soft-pad contact recovery ($15\,\mu$m noise)
+- **[hybrid_pad_pin_viewer.html](final_project_code/viewers/hybrid_pad_pin_viewer.html)** — Simulated simultaneous soft pad + rigid pin contact
 
 ---
 
